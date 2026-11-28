@@ -20,7 +20,10 @@ servers:
   - url: http://localhost:20365/
 
 info:
-  description: Service for managing a Data Vault
+  description: >-
+    Service for managing a Data Vault. Any request that needs the remote archive (for example, to determine the state of an archived layer or to read
+    from it) may be answered with 503 Service Unavailable while network actions towards the archive are suspended (moratorium); the Retry-After header
+    gives the number of seconds until the moratorium ends. Clients should not retry earlier.
   version: ${project.version}
   title: dd-data-vault-api
   contact:
@@ -194,6 +197,8 @@ paths:
                 $ref: '#/components/schemas/LayerStatus'
         '404':
           description: No layer with the specified id was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /layers/{layerId}/close:
     post:
@@ -214,6 +219,8 @@ paths:
           description: The layer with the specified id cannot be archived, because its current state is not OPEN.
         '404':
           description: No layer with the specified id was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /layers/{layerId}/archive:
     post:
@@ -236,6 +243,8 @@ paths:
             To overwrite an archive file with the contents of a reopened layer use the /rearchive endpoint.
         '404':
           description: No layer with the specified id was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /layers/{layerId}/rearchive:
     post:
@@ -255,11 +264,13 @@ paths:
           description: The request to archive the layer has been accepted
         '404':
           description: No layer with the specified id was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /layers/{layerId}/reopen:
     post:
       operationId: layersIdReopenPost
-      summary: Requests the reopening of the layer with the specified id. The operation may be performed asynchronously, so the caller should check the layer's status to determine when the reopening is complete.
+      summary: Requests the reopening of the layer with the specified id. The operation is performed asynchronously by a reopen job, which may first have to wait for the archive of the layer to be recalled from tape. The caller should check the layer's status (including its latestJob) to determine when the reopening is complete. If the layer already has an unfinished reopen job, that job is returned.
       parameters:
         - name: layerId
           in: path
@@ -271,12 +282,18 @@ paths:
       responses:
         '202':
           description: The request to reopen the layer has been accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LayerJob'
         '400':
-          description: The layer with the specified id cannot be reopened, because its current state is not ARCHIVED or CLOSED
+          description: The layer with the specified id cannot be reopened, because it is the top layer or its current state is not ARCHIVED or CLOSED
         '404':
           description: No layer with the specified id was found
         '409':
-          description: The layer is not in the CLOSED state
+          description: The layer already has an unfinished job of another type (e.g., it is waiting to be archived)
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /itemstore/create-directory:
     post:
@@ -790,6 +807,18 @@ paths:
           description: No consistency check with the specified id was found
 
 components:
+  responses:
+    ServiceUnavailable:
+      description: A moratorium on network actions towards the remote archive is in effect, so the request cannot be handled now
+      headers:
+        Retry-After:
+          description: The number of seconds until the moratorium ends
+          schema:
+            type: integer
+      content:
+        text/plain:
+          schema:
+            type: string
   parameters:
     ObjectId:
       name: id
@@ -955,6 +984,60 @@ components:
         message:
           type: string
           description: An optional message describing the layer status
+        latestJob:
+          $ref: '#/components/schemas/LayerJob'
+
+    LayerJob:
+      type: object
+      description: A job that archives or reopens a layer. A layer has at most one unfinished (PENDING or RUNNING) job at a time.
+      required: [ id, layerId, type, status, created ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The unique identifier of the job
+        layerId:
+          type: integer
+          format: int64
+          description: The timestamp of the layer, in milliseconds since the epoch
+        type:
+          type: string
+          enum: [ ARCHIVE, REOPEN ]
+          description: The type of the job
+        status:
+          type: string
+          enum: [ PENDING, RUNNING, SUCCESS, FAILED ]
+          description: The current status of the job. A reopen job that waits for the recall of an archive from tape is PENDING between checks.
+        phase:
+          type: string
+          enum: [ RECALLING, UNARCHIVING ]
+          description: For a reopen job, the phase it has reached; absent if it has not started yet
+        created:
+          type: string
+          format: date-time
+          description: The date and time when the job was created
+        started:
+          type: string
+          format: date-time
+          description: The date and time when the current attempt of the job was started
+        finished:
+          type: string
+          format: date-time
+          description: The date and time when the job was finished
+        recallRequested:
+          type: string
+          format: date-time
+          description: For a reopen job, the date and time when the recall of the archive was requested
+        notBefore:
+          type: string
+          format: date-time
+          description: For a PENDING job, the earliest date and time at which it will be started again
+        attempts:
+          type: integer
+          description: The number of times the job has been started
+        message:
+          type: string
+          description: A message describing the current status of the job
 
     CreateDirectoryRequest:
       type: object
