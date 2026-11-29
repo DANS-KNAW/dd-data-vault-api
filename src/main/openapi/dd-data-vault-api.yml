@@ -264,6 +264,8 @@ paths:
           description: The request to archive the layer has been accepted
         '404':
           description: No layer with the specified id was found
+        '409':
+          description: The layer cannot be rearchived now, for example because it has an unfinished reopen job
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -1011,7 +1013,7 @@ components:
         phase:
           type: string
           enum: [ RECALLING, UNARCHIVING ]
-          description: For a reopen job, the phase it has reached; absent if it has not started yet
+          description: For a reopen job of an ARCHIVED layer, the phase it has reached; absent if it has not started yet
         created:
           type: string
           format: date-time
