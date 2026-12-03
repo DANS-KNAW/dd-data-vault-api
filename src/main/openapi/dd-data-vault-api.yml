@@ -432,10 +432,32 @@ paths:
   /layers/ids:
     get:
       operationId: layersIdsGet
-      summary: Returns a list of all layer ids
+      summary: Returns a list of layer ids
+      description: >-
+        Returns the ids of all layers, in ascending order. The optional filters are combined: a layer is returned only if it matches all of them.
+        Filtering on state determines the OPEN and CLOSED layers from their staging directories, without contacting the remote archive; a layer that is
+        not staged is ARCHIVED.
+      parameters:
+        - name: state
+          in: query
+          description: Only layers in one of the given states. Repeat to select multiple states; omit to select all states.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [ OPEN, CLOSED, ARCHIVED ]
+        - name: path
+          in: query
+          description: >-
+            Only layers that hold the item at this path or anything below it, according to the database. The path is relative to the root of the item
+            store (i.e., the OCFL storage root), for example the rootPath of an OCFL object. Must not be empty.
+          schema:
+            type: string
       responses:
         '200':
-          description: A list of all layer ids
+          description: The ids of the selected layers, in ascending order
           content:
             application/json:
               schema:
@@ -443,6 +465,10 @@ paths:
                 items:
                   type: integer
                   format: int64
+        '400':
+          description: Unknown state or empty path
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /objects/{id}/versions/{nr}:
     get:
@@ -526,6 +552,19 @@ paths:
             application/json:
               schema:
                 type: boolean
+        '404':
+          description: Object not found
+    put:
+      operationId: ocflObjectsIdBlockedPut
+      summary: Block an object
+      description: >-
+        Idempotently blocks the object, so that the import of new versions of it is refused until the block is cleared; an already blocked object also
+        succeeds. Used to prepare the purge of an object, which requires the object to be blocked.
+      tags:
+        - ocfl
+      responses:
+        '204':
+          description: Object is blocked; no response body
         '404':
           description: Object not found
     delete:
@@ -1124,6 +1163,9 @@ components:
       properties:
         id:
           type: string
+        rootPath:
+          type: string
+          description: The path of the object root, relative to the OCFL storage root (which is also the root of the item store)
         headVersionNum:
           type: string
         digestAlgorithm:
