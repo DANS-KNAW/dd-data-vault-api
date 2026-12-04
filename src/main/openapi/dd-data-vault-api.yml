@@ -601,6 +601,93 @@ paths:
         '404':
           description: Object not found
 
+  /ocfl/objects/{id}/purge:
+    post:
+      operationId: ocflObjectsIdPurgePost
+      summary: Requests the purge of an OCFL object
+      description: >-
+        Starts an asynchronous purge job that removes the object from every layer and from the bookkeeping of the vault. This is stage 2 of the purge
+        procedure: the object must be blocked and every layer that contains it must be OPEN (stage 1, restage). After the job has finished, the changed layers
+        must be closed and rearchived and the layers that ended up empty may be deleted (stage 3). The checks are done in the order of the responses below;
+        if one fails, nothing is changed and no job is created. The purge is recorded with its reason in changelog.txt in the storage root. The endpoint is
+        disabled by default.
+      tags:
+        - ocfl
+      parameters:
+        - $ref: '#/components/parameters/ObjectId'
+      requestBody:
+        description: >-
+          Must contain a reason. The body and the reason are not marked as required here, so that the service can check them itself, after checking that
+          the endpoint is enabled, and answer with 400 rather than 422.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurgeRequest'
+      responses:
+        '202':
+          description: The purge job has been created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeJob'
+        '400':
+          description: The reason is missing or blank
+        '403':
+          description: Purging objects is disabled in the configuration of the service
+        '404':
+          description: The object does not exist in the OCFL repository
+        '409':
+          description: >-
+            The object is not blocked, there is an unfinished purge job for the object, or not every layer that contains the object is OPEN. The response
+            body says which.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeConflict'
+
+  /ocfl/objects/{id}/purge-jobs:
+    get:
+      operationId: ocflObjectsIdPurgeJobsGet
+      summary: Returns the purge jobs for an object, newest first
+      description: Also works after the object has been purged. An object without purge jobs gives an empty list.
+      tags:
+        - ocfl
+      parameters:
+        - $ref: '#/components/parameters/ObjectId'
+      responses:
+        '200':
+          description: The purge jobs for the object, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PurgeJob'
+
+  /ocfl/purge-jobs/{jobId}:
+    get:
+      operationId: ocflPurgeJobsJobIdGet
+      summary: Returns the purge job with the specified id
+      tags:
+        - ocfl
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The unique identifier of the purge job
+      responses:
+        '200':
+          description: The purge job with the specified id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeJob'
+        '404':
+          description: No purge job with the specified id was found
+
   /ocfl/objects/{id}/extension-files:
     get:
       operationId: ocflObjectsIdExtensionFilesGet
@@ -1172,6 +1259,79 @@ components:
           type: string
         objectOcflVersion:
           type: string
+
+    PurgeRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          description: Required (checked by the service). Why the object is purged, for example with a reference to the approval (ticket number). Recorded in changelog.txt.
+
+    PurgeJob:
+      type: object
+      description: A job that purges an OCFL object. Jobs are kept as history after they have finished.
+      required: [ id, objectId, reason, created ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The unique identifier of the job
+        objectId:
+          type: string
+          description: The id of the object to purge
+        reason:
+          type: string
+          description: Why the object is purged
+        created:
+          type: string
+          format: date-time
+          description: The date and time when the job was created
+        started:
+          type: string
+          format: date-time
+          description: The date and time when the job was started; absent if it has not started yet
+        finished:
+          type: string
+          format: date-time
+          description: The date and time when the job was finished; absent if it has not finished yet
+        result:
+          type: string
+          enum: [ SUCCESS, FAILED ]
+          description: The result of the job; absent if it has not finished yet
+        message:
+          type: string
+          description: A message describing the result of the job
+        layersToRearchive:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: >-
+            The layers, other than the top layer, from which the object was removed and that still contain other items. They must be closed and
+            rearchived.
+        emptyLayers:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: The layers, other than the top layer, from which the object was removed and that are now empty. They may be deleted.
+
+    PurgeConflict:
+      type: object
+      description: Why a purge request was refused with 409 Conflict
+      required: [ message ]
+      properties:
+        message:
+          type: string
+          description: A description of the conflict and how to resolve it
+        unfinishedJob:
+          $ref: '#/components/schemas/PurgeJob'
+        layersNotOpen:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: The layers that contain the object but are not OPEN; reopen them first
 
     OcflVersionDetails:
       type: object
