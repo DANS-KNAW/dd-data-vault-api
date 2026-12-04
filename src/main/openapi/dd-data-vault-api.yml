@@ -175,6 +175,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LayerStatus'
+        '409':
+          description: The current top layer contains no items (only the root directory), so archiving it would produce an archive without content.
+            Write something to it first.
 
   /layers/{layerId}:
     get:
@@ -197,6 +200,31 @@ paths:
                 $ref: '#/components/schemas/LayerStatus'
         '404':
           description: No layer with the specified id was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: layersIdDelete
+      summary: Deletes the layer with the specified id, which must contain no items (only the root directory), for example because a purge has
+        emptied it. Its archive, its staging directory and its records are deleted; this cannot be undone. Only an OPEN or CLOSED layer that is not
+        the top layer can be deleted. This is a synchronous operation. If it is interrupted, request it again to complete it.
+      parameters:
+        - name: layerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: The timestamp of the layer, in milliseconds since the epoch
+      responses:
+        '204':
+          description: The layer has been deleted
+        '400':
+          description: The layer cannot be deleted, because it is the top layer, it is not OPEN or CLOSED (reopen an ARCHIVED layer first), or it
+            contains items
+        '404':
+          description: No layer with the specified id was found
+        '409':
+          description: The layer has an unfinished archive or reopen job
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -243,6 +271,8 @@ paths:
             To overwrite an archive file with the contents of a reopened layer use the /rearchive endpoint.
         '404':
           description: No layer with the specified id was found
+        '409':
+          description: The layer contains no items (only the root directory), so its archive would have no content. Delete the layer instead.
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -265,7 +295,8 @@ paths:
         '404':
           description: No layer with the specified id was found
         '409':
-          description: The layer cannot be rearchived now, for example because it has an unfinished reopen job
+          description: The layer cannot be rearchived now, for example because it has an unfinished reopen job, or it contains no items (only the
+            root directory), so that its archive would have no content. Delete an empty layer instead.
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
