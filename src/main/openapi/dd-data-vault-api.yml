@@ -203,7 +203,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
     delete:
-      operationId: layersIdDelete
+      operationId: layersIdDeleteEmpty
       summary: Deletes the layer with the specified id, which must contain no items (only the root directory), for example because a purge has
         emptied it. Its archive, its staging directory and its records are deleted; this cannot be undone. Only an OPEN or CLOSED layer that is not
         the top layer can be deleted. This is a synchronous operation. If it is interrupted, request it again to complete it.
@@ -1128,16 +1128,16 @@ components:
           description: A message describing the current status of the job
     LayerStatus:
       type: object
-      required: [ layerId, status, sizeInBytes ]
+      required: [ layerId, state, sizeInBytes ]
       properties:
         layerId:
           type: integer
           format: int64
           description: The timestamp of the layer, in milliseconds since the epoch
-        status:
+        state:
           type: string
           enum: [ OPEN, CLOSED, ARCHIVED ]
-          description: The current status of the layer
+          description: The current state of the layer
         sizeInBytes:
           type: integer
           format: int64
