@@ -231,7 +231,8 @@ paths:
   /layers/{layerId}/close:
     post:
       operationId: layersIdClosePost
-      summary: Closes the layer with the specified id. This is a synchronous operation.
+      summary: Closes the layer with the specified id, which must not be the top layer. This is a synchronous operation. Use it to close a reopened
+        layer before rearchiving it. The top layer is closed and archived only when a new top layer is created (POST /layers).
       parameters:
         - name: layerId
           in: path
@@ -244,7 +245,7 @@ paths:
         '200':
           description: The layer has been closed.
         '400':
-          description: The layer with the specified id cannot be archived, because its current state is not OPEN.
+          description: The layer with the specified id cannot be closed, because it is the top layer or its current state is not OPEN.
         '404':
           description: No layer with the specified id was found
         '503':
@@ -267,8 +268,8 @@ paths:
         '202':
           description: The request to archive the layer has been accepted
         '400':
-          description: The layer with the specified id cannot be archived, because its current state is not CLOSED or there is already an archive file.
-            To overwrite an archive file with the contents of a reopened layer use the /rearchive endpoint.
+          description: The layer with the specified id cannot be archived, because it is the top layer (which is archived only when a new top layer
+            is created with POST /layers), its current state is not CLOSED or there is already an archive file. To overwrite an archive file with the contents of a reopened layer use the /rearchive endpoint.
         '404':
           description: No layer with the specified id was found
         '409':
@@ -292,6 +293,8 @@ paths:
       responses:
         '202':
           description: The request to archive the layer has been accepted
+        '400':
+          description: The layer is the top layer, which is archived only when a new top layer is created with POST /layers.
         '404':
           description: No layer with the specified id was found
         '409':
