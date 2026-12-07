@@ -327,7 +327,7 @@ paths:
         '404':
           description: No layer with the specified id was found
         '409':
-          description: The layer already has an unfinished job of another type (e.g., it is waiting to be archived)
+          description: The layer already has an unfinished job of another type (e.g., it is waiting to be archived), or an export job is unfinished
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -722,6 +722,127 @@ paths:
         '404':
           description: No purge job with the specified id was found
 
+  /ocfl/export-jobs:
+    post:
+      operationId: ocflExportJobsPost
+      summary: Requests the export of OCFL objects to a local OCFL storage root
+      description: >-
+        Starts an asynchronous export job that writes an OCFL storage root to the export directory of the service, so that it can be validated by an
+        independent tool. The storage root contains the files directly in the vault's storage root, the extensions directory and the object roots of the
+        requested objects (or of all objects), as they were up to and including one layer (upToLayerId); newer layers are ignored. By default that layer
+        is the newest layer below the top layer. Archived layers are recalled from tape if needed, downloaded and only the needed files are extracted.
+        The checks are done in the order of the responses below; if one fails, nothing is changed and no job is created. The endpoint is disabled by
+        default.
+      tags:
+        - ocfl
+      requestBody:
+        description: >-
+          Must contain either objectIds or all. The body is not marked as required here, so that the service can check it itself, after checking that
+          the endpoint is enabled, and answer with 400 rather than 422.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportRequest'
+      responses:
+        '202':
+          description: The export job has been created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '400':
+          description: >-
+            The request is not valid: neither or both of objectIds and all are given, upToLayerId does not exist or is the top layer, objects do not
+            exist or have no files up to the layer (they were created later), or the export directory is missing or not writable. The response body says
+            which.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportBadRequest'
+        '403':
+          description: Exporting is disabled in the configuration of the service, or no export directory is configured. The message says which.
+        '409':
+          description: >-
+            Another export job is unfinished, a reopen job is pending or running, or a layer up to and including upToLayerId is not ARCHIVED. The
+            response body says which.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportConflict'
+    get:
+      operationId: ocflExportJobsGet
+      summary: Returns all export jobs, newest first
+      description: Also works when exporting is disabled. The jobs are returned without their layers.
+      tags:
+        - ocfl
+      responses:
+        '200':
+          description: The export jobs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExportJob'
+
+  /ocfl/export-jobs/{jobId}:
+    parameters:
+      - $ref: '#/components/parameters/ExportJobId'
+    get:
+      operationId: ocflExportJobsJobIdGet
+      summary: Returns the export job with the specified id, including the progress per layer
+      description: Also works when exporting is disabled.
+      tags:
+        - ocfl
+      responses:
+        '200':
+          description: The export job with the specified id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '404':
+          description: No export job with the specified id was found
+    delete:
+      operationId: ocflExportJobsJobIdDelete
+      summary: Deletes a finished export job and its export directory
+      description: >-
+        Deletes the directory of the job, if it still exists (the disk may have been removed), and then the job itself. Only for a job that is DONE,
+        FAILED or CANCELLED; cancel an unfinished job first. Also works when exporting is disabled.
+      tags:
+        - ocfl
+      responses:
+        '204':
+          description: The export job and its directory have been deleted
+        '404':
+          description: No export job with the specified id was found
+        '409':
+          description: The export job is not DONE, FAILED or CANCELLED
+
+  /ocfl/export-jobs/{jobId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ExportJobId'
+    post:
+      operationId: ocflExportJobsJobIdCancelPost
+      summary: Requests the cancellation of an unfinished export job
+      description: >-
+        The job becomes CANCELLING: it stops waiting for recalls (recall requests are not withdrawn), stops running downloads and extractions, deletes
+        its directory and then becomes CANCELLED. Until then no new export or reopen job can be requested. Cancelling a job that is already CANCELLING
+        returns it unchanged. Also works when exporting is disabled.
+      tags:
+        - ocfl
+      responses:
+        '202':
+          description: The cancellation has been accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '404':
+          description: No export job with the specified id was found
+        '409':
+          description: The export job has already finished (DONE, FAILED or CANCELLED)
+
   /ocfl/objects/{id}/extension-files:
     get:
       operationId: ocflObjectsIdExtensionFilesGet
@@ -989,6 +1110,14 @@ components:
       description: The OCFL object ID
       schema:
         type: string
+    ExportJobId:
+      name: jobId
+      in: path
+      required: true
+      description: The unique identifier of the export job
+      schema:
+        type: string
+        format: uuid
     VersionNumber:
       name: nr
       in: path
@@ -1366,6 +1495,174 @@ components:
             type: integer
             format: int64
           description: The layers that contain the object but are not OPEN; reopen them first
+
+    ExportRequest:
+      type: object
+      description: Exactly one of objectIds and all must be given (checked by the service).
+      properties:
+        objectIds:
+          type: array
+          items:
+            type: string
+          description: The ids of the objects to export
+        all:
+          type: boolean
+          description: Whether to export all objects that exist up to and including upToLayerId
+        upToLayerId:
+          type: integer
+          format: int64
+          description: >-
+            The newest layer to take into account; newer layers are ignored, so that the export shows the objects as they were when the next layer was
+            created. Must exist and must not be the top layer. Default: the newest layer below the top layer.
+
+    ExportJob:
+      type: object
+      description: A job that exports OCFL objects to a local OCFL storage root. Jobs are kept until they are deleted.
+      required: [ id, state, allObjects, upToLayerId, stateAt, storageRoot, created ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The unique identifier of the job
+        state:
+          type: string
+          enum: [ PENDING, RUNNING, CANCELLING, CANCELLED, DONE, FAILED ]
+          description: >-
+            The state of the job. PENDING, RUNNING and CANCELLING are unfinished. A FAILED job cannot be resumed; delete it and request the export again.
+        phase:
+          type: string
+          enum: [ SELECTING, FETCHING, CHECKING ]
+          description: The phase a RUNNING job has reached; absent if it has not started yet
+        allObjects:
+          type: boolean
+          description: Whether all objects are exported
+        objectCount:
+          type: integer
+          format: int64
+          description: The number of objects requested; absent if all objects are exported
+        upToLayerId:
+          type: integer
+          format: int64
+          description: The newest layer taken into account
+        stateAt:
+          type: string
+          format: date-time
+          description: >-
+            The moment the exported state corresponds to: the creation time of the layer after upToLayerId, i.e. when upToLayerId stopped receiving
+            changes
+        objectsChangedLater:
+          type: array
+          items:
+            type: string
+          description: >-
+            Requested objects that have changes in layers newer than upToLayerId, so that the export shows an older state of them than the current one;
+            only for a selection of objects
+        storageRoot:
+          type: string
+          description: The path of the exported OCFL storage root on the server
+        directoryExists:
+          type: boolean
+          description: Whether the directory of the job still exists; it may have been removed together with a temporary disk
+        fileCount:
+          type: integer
+          format: int64
+          description: The number of files selected for export; absent until the selection is done
+        layerCount:
+          type: integer
+          description: The number of layers that files are taken from; absent until the selection is done
+        layersDone:
+          type: integer
+          description: The number of layers whose files have been extracted
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExportJobLayer'
+          description: The progress per layer; only returned for a single job, not in the list of jobs
+        warnings:
+          type: array
+          items:
+            type: string
+          description: >-
+            Findings that do not make the job fail, e.g. an exported inventory that differs from the copy kept in the database
+        created:
+          type: string
+          format: date-time
+          description: The date and time when the job was created
+        started:
+          type: string
+          format: date-time
+          description: The date and time when the job was started; absent if it has not started yet
+        finished:
+          type: string
+          format: date-time
+          description: The date and time when the job finished; absent if it has not finished yet
+        message:
+          type: string
+          description: A message describing the state of the job, e.g. why it failed
+
+    ExportJobLayer:
+      type: object
+      description: The progress of an export job for one layer
+      required: [ layerId, fileCount, state ]
+      properties:
+        layerId:
+          type: integer
+          format: int64
+          description: The timestamp of the layer, in milliseconds since the epoch
+        fileCount:
+          type: integer
+          format: int64
+          description: The number of files to extract from this layer
+        state:
+          type: string
+          enum: [ PENDING, RECALLING, DOWNLOADING, EXTRACTING, DONE, FAILED ]
+          description: How far the job is with this layer
+        message:
+          type: string
+          description: A message describing the state, e.g. why it failed
+
+    ExportBadRequest:
+      type: object
+      description: Why an export request was refused with 400 Bad Request
+      required: [ message ]
+      properties:
+        message:
+          type: string
+          description: A description of the problem
+        unknownObjects:
+          type: array
+          items:
+            type: string
+          description: Requested objects that do not exist
+        objectsWithoutFiles:
+          type: array
+          items:
+            type: string
+          description: Requested objects that have no files up to and including upToLayerId, because they were created later
+
+    ExportConflict:
+      type: object
+      description: Why an export request was refused with 409 Conflict
+      required: [ message ]
+      properties:
+        message:
+          type: string
+          description: A description of the conflict and how to resolve it
+        unfinishedExport:
+          $ref: '#/components/schemas/ExportJob'
+        reopenJobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/LayerJob'
+          description: The reopen jobs that are pending or running
+        layersNotArchived:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: >-
+            The layers up to and including upToLayerId that are not ARCHIVED (OPEN or CLOSED); close and rearchive them, or wait until their archiving
+            has finished
 
     OcflVersionDetails:
       type: object
